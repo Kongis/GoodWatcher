@@ -1,11 +1,8 @@
-import requests
-import os
-import sys
-from dotenv import load_dotenv
-from itemadapter import ItemAdapter
 from good_watcher.db import connection, Goods
+from good_watcher.notifier import send
+from scrapy.exceptions import DropItem
 import time
-from datetime import datetime, timezone
+import unicodedata
 # Define your item pipelines here
 #
 # Don't forget to add your pipeline to the ITEM_PIPELINES setting
@@ -14,17 +11,22 @@ from datetime import datetime, timezone
 
 # useful for handling different item types with a single interface
 
-load_dotenv()
-WEBHOOK_URL = os.environ["DISCORD_WEBHOOK_URL"]
-if not WEBHOOK_URL:
-    sys.exit("Unable to load DISCORD_WEBHOOK_URL from .env file (copy .env.example to .env and fill it in)")
-
 COLOR_NEW = 0x2ECC71        # zelená
 COLOR_DROP = 0x2ECC71       # zelená: cena klesla
 COLOR_RISE = 0xE74C3C       # červená: cena stoupla
 
 def fmt_price(value: float) -> str:
     return f"{value:,.0f}".replace(",", "\u00a0") + "\u00a0Kč"
+
+def normalize(text: str) -> str:
+    """Odstraní diakritiku a převede na malá písmena."""
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
+
+def matches(item, keywords) -> bool:
+    """Název a popis musí dohromady obsahovat všechna slova z keywords."""
+    text = normalize(f"{item['title']} {item.get('description', '')}")
+    return all(word in text for word in normalize(keywords or "").split())
 
 def notify(type, item, old_price=0):
     match type:
@@ -39,8 +41,6 @@ def notify(type, item, old_price=0):
                     {"name": "Cena", "value": fmt_price(item["price"]), "inline": True},
                     {"name": "Watcher", "value": item['guard'], "inline": True},
                 ],
-                "footer": {"text": "GoodWatcher"},
-                "timestamp": datetime.now(timezone.utc).isoformat(),
             }
 
         case 1: #Price change
@@ -67,15 +67,9 @@ def notify(type, item, old_price=0):
                     },
                     {"name": "Watcher", "value": item['guard'], "inline": False},
                 ],
-                "footer": {"text": "GoodWatcher"},
-                "timestamp": datetime.now(timezone.utc).isoformat(),
             }
 
-    payload = {"embeds": [embed]}
-    resp = requests.post(WEBHOOK_URL, json=payload, timeout=10)
-    if not resp.ok:
-        print("DISCORD ODPOVĚĎ:", resp.status_code, resp.text)
-        print("ODESLANÝ PAYLOAD:", embed)
+    send(embed)
     time.sleep(5)
 
 class GoodWatcherPipeline:
@@ -87,6 +81,9 @@ class GoodWatcherPipeline:
         self.conn.close()
 
     def process_item(self, item, spider):
+        if not matches(item, spider.keywords):
+            raise DropItem("Neodpovídá keywords", log_level="DEBUG")
+
         result = self.products.upsert(item)
         if result is None:
             return

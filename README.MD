@@ -13,6 +13,7 @@ stores the results in a local SQLite database and notifies you about new items.
 - 🤫 Silent first run: existing listings are saved without triggering notifications
 - ⏰ Automatic crawling every hour
 - 🔔 **Discord notifications** about new listings via webhook
+- 🚨 **Discord notifications** when GoodWatcher starts and when an error occurs
 - 🐳 Runs locally or in **Docker**
 - 🛡️ Removed watchers are only deactivated, never deleted, so no data is lost by accident
 - 💾 Persistent database in Docker via volume
@@ -66,6 +67,15 @@ keywords = "GPS Fenix"             # optional
 
 Each `[[watcher]]` block defines one search on one marketplace.
 
+🔎 **Keyword filter.** A listing is saved and reported only if it contains **all** the
+words from `keywords`. Case and diacritics are ignored and parts of words match too
+(`hodink` finds "hodinky"). On Bazos.cz both the title and the full description are
+searched, on the other sites only the title. Leave `keywords` empty to keep everything.
+
+✏️ **Editing a watcher** takes effect after a restart. The next crawl then reports every
+matching listing that is not in the database yet, including older ones, so expect more
+messages after changing `search` or loosening `keywords`.
+
 🛡️ **Removing a watcher is safe.** If you delete a block from the file, the watcher
 is only **deactivated** in the database, so an accidental edit never destroys its
 data. Add it back later and it becomes active again instead of being created anew
@@ -109,6 +119,17 @@ docker compose down              # stop
 
 💾 The database is stored in a Docker volume, so your data **survives**
 `docker compose down` and restarts.
+
+## 🚨 Status notifications
+
+Besides listings, the same webhook receives:
+
+- 🚀 a message each time `run.py` starts (not on every crawl),
+- ⚠️ one summary per crawl with all errors: spider and database exceptions, network failures, HTTP errors such as 403,
+- ⚠️ a message when the crawler process crashes, a watcher cannot be loaded or the app fails to start.
+
+An error that persists is reported again after every crawl. Problems with the webhook
+itself (missing, invalid, no internet connection) can only be seen in the logs.
 
 ## 🩺 Troubleshooting
 
